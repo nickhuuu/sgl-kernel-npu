@@ -64,6 +64,7 @@ def causal_conv1d_update(
 ## triton 后端
 
 - 显式指定 `impl="triton"` 时，即使 `cache_seqlens` 和 `num_accepted_tokens` 都为 None，也执行 Triton 更新内核。普通解码要求每个请求只有一个 token，卷积宽度为 2 至 4，逻辑历史长度为卷积宽度减一。不同物理槽位之间可存在间隔。
+- Triton 普通解码在 FP32 下计算卷积乘积，支持非连续的通道偏置。投机更新保留原有乘积精度。
 - 解码返回新张量。映射到 `pad_slot_id` 的行保留输入值，不更新任何槽位。未传映射时，第 i 个请求使用第 i 个槽位。
 - 投机更新仍原地写入 x，并可保存每一步的中间窗口。
 

@@ -203,6 +203,31 @@ def test_explicit_triton_decode(
     torch.testing.assert_close(backing, expected_state, atol=0, rtol=0)
 
 
+def test_explicit_triton_decode_strided_bias_and_fp16_products():
+    from sgl_kernel_npu.operators.mamba import causal_conv1d_update
+
+    # A raw contiguous read of this bias would pick up the sentinel values.
+    dim = 128
+    bias_storage = torch.full((dim, 2), -91.0, dtype=torch.float16)
+    bias_storage[:, 0] = torch.arange(dim, dtype=torch.int32) % 7
+    bias = bias_storage[:, 0]
+    x = torch.full((dim, 2), 256.0, dtype=torch.float16)
+    x[:, 1] = 255.0
+    x = x.T
+    original = x.clone()
+    assert bias.stride(0) == 2 and x.stride(1) == 2
+
+    # 256 * 256 overflows FP16 before the opposite tap cancels it.
+    state = x.new_full((2, dim, 1), 256.0)
+    weight = x.new_full((dim, 2), 256.0)
+    weight[:, 1] = -256.0
+    expected = (256.0 * (256.0 - x.float()) + bias.float()).to(x.dtype)
+    result = causal_conv1d_update(x, state, weight, bias=bias, impl="triton")
+    torch.testing.assert_close(result, expected, atol=0, rtol=0)
+    torch.testing.assert_close(x, original, atol=0, rtol=0)
+    torch.testing.assert_close(state[..., 0], original, atol=0, rtol=0)
+
+
 def test_explicit_triton_decode_empty_batch():
     from sgl_kernel_npu.operators.mamba import causal_conv1d_update
 

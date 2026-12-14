@@ -104,6 +104,9 @@ def _update(
         x = x.clone()
         if not batch or not dim:
             return x.squeeze(-1) if unsqueeze else x
+        # The kernel addresses bias by channel, without a stride argument.
+        if bias is not None:
+            bias = bias.contiguous()
         intermediate_conv_window = None
 
     if _triton_fn is None:

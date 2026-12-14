@@ -64,6 +64,7 @@ All tensors must be on the same NPU device.
 ## triton backend
 
 - Explicit `impl="triton"` runs the update kernel even when both `cache_seqlens` and `num_accepted_tokens` are None. This ordinary decode path requires one token, width 2–4, and a logical history of width minus one. A history view may have gaps between physical slots.
+- Ordinary Triton decode multiplies the taps in FP32 and accepts a strided channel bias. Speculative updates retain their existing product precision.
 - Decode returns a new tensor. A row mapped to `pad_slot_id` retains its input and does not update any slot. Without a mapping, request i uses slot i.
 - Speculative updates continue to overwrite x and can save an intermediate window after each step.
 

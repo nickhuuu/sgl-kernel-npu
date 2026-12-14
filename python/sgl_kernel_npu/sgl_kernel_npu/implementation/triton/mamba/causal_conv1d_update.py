@@ -61,6 +61,7 @@ def _causal_conv1d_update_kernel(
     USE_PAD_SLOT: tl.constexpr,
     BLOCK_N: tl.constexpr,
     SAVE_INTERMEDIATE: tl.constexpr,
+    DECODE_FP32: tl.constexpr,
 ):
     # ruff: noqa: E501
     idx_seq = tl.program_id(0)
@@ -232,7 +233,12 @@ def _causal_conv1d_update_kernel(
                     x_ptrs_1d = x_base_1d + idx_token * stride_x_token  # [BLOCK_N]
                     matrix_x = tl.load(x_ptrs_1d, mask=mask_x_1d)
 
-            acc += matrix_x * matrix_w  # [BLOCK_N]
+            if DECODE_FP32:
+                # A half product can overflow before it reaches the FP32
+                # accumulator even when the convolution result is finite.
+                acc += matrix_x.to(tl.float32) * matrix_w.to(tl.float32)
+            else:
+                acc += matrix_x * matrix_w
 
         if KERNEL_WIDTH == 2:
             col0 = matrix_x
@@ -359,5 +365,6 @@ def causal_conv1d_update(
         USE_PAD_SLOT=pad_slot_id is not None,
         BLOCK_N=128,
         SAVE_INTERMEDIATE=intermediate_conv_window is not None,
+        DECODE_FP32=cache_seqlens is None and num_accepted_tokens is None,
     )
     return out
