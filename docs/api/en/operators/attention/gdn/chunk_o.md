@@ -37,9 +37,9 @@ Each group of `H/Hg` value heads shares a query/key head. The local attention
 matrix is converted to v.dtype before its value product; outputs use v.dtype.
 
 Packed sequences restart chunk numbering at each boundary and store entering
-states in sequence/chunk order. For equal-length B>1, gate addressing follows
-the existing flattened `[B,H,T]` offset `b*T + head*T + token`; use packed B=1
-sequences when supplying independent per-sequence gates.
+states in sequence/chunk order. For equal-length inputs, each batch and head
+uses its own gates: the offset in the transposed `[B,H,T]` layout is
+`(b*H + head)*T + token`.
 
 ## Parameters and return value
 

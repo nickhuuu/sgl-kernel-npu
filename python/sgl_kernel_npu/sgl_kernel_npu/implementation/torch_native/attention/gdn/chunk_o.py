@@ -6,7 +6,7 @@ import torch
 def chunk_fwd_o(q, k, v, h, g=None, scale=None, cu_seqlens=None, chunk_size=64):
     B, T, Hg, K = q.shape
     H, V = v.shape[-2:]
-    gates = g.transpose(1, 2).contiguous().flatten()
+    gates = g.transpose(1, 2)
     scale = K**-0.5 if scale is None else scale
     if cu_seqlens is None:
         bounds = [(b * T, (b + 1) * T) for b in range(B)]
@@ -30,9 +30,8 @@ def chunk_fwd_o(q, k, v, h, g=None, scale=None, cu_seqlens=None, chunk_size=64):
                 ks[start:end].repeat_interleave(H // Hg, dim=1).transpose(0, 1).float()
             )
             values = vs[start:end].transpose(0, 1).float()
-            decay = gates.as_strided(
-                (H, size), (T, 1), storage_offset=gates.storage_offset() + start
-            ).float()
+            batch, token = divmod(start, T)
+            decay = gates[batch, :, token : token + size].float()
             diff = decay[:, :, None] - decay[:, None, :]
             weights = (query @ key.transpose(-1, -2)) * torch.where(
                 diff <= 0, diff, float("-inf")

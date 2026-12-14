@@ -25,6 +25,27 @@ def generate_test_data(length, varlen, dtype, head_dim):
     return k, w, u, g, state, offsets
 
 
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+def test_chunk_delta_h_fixed_batch_gates(dtype):
+    from sgl_kernel_npu.operators.attention.gdn import chunk_delta_h
+
+    # Identical inputs except for decay. The second chunk exposes both the
+    # entering-state and final-state effects of using another batch's gates.
+    k, w, u, g, state, _ = generate_test_data(65, False, dtype, 64)
+    k, w, u, state = (torch.cat((x, x)) for x in (k, w, u, state))
+    g = torch.cat((torch.zeros_like(g), g))
+    executor = check_accuracy(
+        chunk_delta_h,
+        args=(k, w, u, g, state),
+        kwargs={"output_final_state": True},
+        standard={
+            str(dtype): AccuracyStandard(atol=1e-3, rtol=0),
+            "torch.float32": AccuracyStandard(atol=1e-3, rtol=0),
+        },
+    )
+    check_performance(executor, enable_perf=False)
+
+
 @pytest.mark.parametrize(
     "length", [64, 129, 2048], ids=["single-chunk", "chunk-tail", "prefill-2048"]
 )

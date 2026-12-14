@@ -193,6 +193,25 @@ def test_chunk_o(shape, boundaries, dtype, mode):
     )
 
 
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+def test_chunk_o_fixed_batch_gates(dtype):
+    from sgl_kernel_npu.operators.attention.gdn import chunk_fwd_o
+
+    kwargs = generate_data((2, 65, 1, 2, 64, 64, 64), dtype)
+    kwargs["g"][0].zero_()
+    executor = check_accuracy(chunk_fwd_o, kwargs=kwargs)
+    # Both implementations used to share the same incorrect flattened offset.
+    # Running the second batch on its own supplies an independent layout check.
+    if get_skip_acc_check() is not True:
+        single = {
+            name: value[1:] if isinstance(value, torch.Tensor) else value
+            for name, value in kwargs.items()
+        }
+        expected = chunk_fwd_o(**single, impl=executor.impl)
+        torch.testing.assert_close(executor()[1:], expected, rtol=0, atol=0)
+    check_performance(executor, enable_perf=False)
+
+
 @pytest.mark.parametrize("index_dtype", [torch.int32, torch.int64])
 def test_chunk_o_packed_index_and_scale(index_dtype):
     from sgl_kernel_npu.operators.attention.gdn import chunk_fwd_o

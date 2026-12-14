@@ -42,17 +42,19 @@ def chunk_fwd_kernel_o_npu_kernel(
 ):
     i_v, i_nh = tl.program_id(0), tl.program_id(1)
     i_n, i_h = i_nh // H, i_nh % H
-    T_max = T
-
     if IS_VARLEN:
         bos, eos = tl.load(cu_seqlens + i_n).to(tl.int32), tl.load(
             cu_seqlens + i_n + 1
         ).to(tl.int32)
+        # Packed gates are [1, H, total_tokens]; T is still the full head stride.
+        gate_start = i_h * T + bos
         T = eos - bos
         NT = tl.cdiv(T, BT)
         boh = tl.load(chunk_offsets + i_n).to(tl.int64)
     else:
         bos, eos = i_n * T, i_n * T + T
+        # Fixed-length gates are contiguous [B, H, T] after the host transpose.
+        gate_start = i_nh * T
         NT = tl.cdiv(T, BT)
         boh = i_n * NT
 
@@ -94,7 +96,7 @@ def chunk_fwd_kernel_o_npu_kernel(
         if USE_G:
             offs_t = i_t * BT + tl.arange(0, BT)
             mask_t = offs_t < T
-            g_ptr = g + bos + i_h * T_max
+            g_ptr = g + gate_start
             b_g = tl.load(g_ptr + offs_t, mask=mask_t, other=0.0)
 
             b_o = b_o * tl.exp(b_g)[:, None]
