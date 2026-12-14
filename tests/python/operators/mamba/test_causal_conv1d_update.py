@@ -1,3 +1,5 @@
+from importlib import import_module
+
 import pytest
 
 torch = pytest.importorskip("torch")
@@ -138,3 +140,85 @@ def test_speculative(shape, dtype):
 
     kwargs = generate_data(shape, dtype, True, True)
     _check(causal_conv1d_update, kwargs, shape, original_standard=False)
+
+
+def _decode_inputs(batch, dim, width, dtype, gap, rank):
+    # Integer-valued inputs make all products and sums exact in FP16/BF16.
+    def values(*shape):
+        return torch.randint(-2, 3, shape, dtype=torch.int32).to(dtype)
+
+    x = values(batch, dim)
+    if rank == 3:
+        x = x.unsqueeze(-1)
+    backing = values(batch + 2, width - 1 + gap, dim)
+    weight = values(dim, width)
+    return x, backing, weight
+
+
+@pytest.mark.parametrize(
+    "batch,dim,width,slots,pad,gap,rank,dtype",
+    [
+        (4, 9728, 4, [5, -1, 0, 2], -1, 1, 2, torch.bfloat16),
+        (3, 257, 3, [2, 0, 4], 0, 2, 3, torch.float16),
+        (2, 128, 2, [-1, -1], -1, 0, 2, torch.float16),
+        (2, 128, 4, None, 0, 0, 3, torch.float16),
+    ],
+)
+def test_explicit_triton_decode(
+    batch, dim, width, slots, pad, gap, rank, dtype, monkeypatch
+):
+    from sgl_kernel_npu.operators.mamba import causal_conv1d_update
+
+    module = import_module("sgl_kernel_npu.operators.mamba.causal_conv1d_update")
+
+    def unexpected_decode(*args, **kwargs):
+        pytest.fail("explicit Triton decode must not call the PyTorch helper")
+
+    monkeypatch.setattr(module, "_decode_fn", unexpected_decode)
+    x, backing, weight = _decode_inputs(batch, dim, width, dtype, gap, rank)
+    original = x.clone()
+    expected = x.clone()
+    expected_state = backing.clone()
+    indices = None if slots is None else torch.tensor(slots, dtype=torch.int32)
+    # A native gather with -1 would select the last live slot, so compare
+    # directly to the per-request convolution and the full physical pool.
+    for row, slot in enumerate(range(batch) if slots is None else slots):
+        if slots is not None and slot == pad:
+            continue
+        window = torch.cat((backing[slot, gap:], x[row].reshape(1, dim)))
+        expected[row] = (window.T.float() * weight.float()).sum(-1).reshape_as(x[row])
+        expected_state[slot, gap:] = window[1:]
+
+    result = causal_conv1d_update(
+        x,
+        backing[:, gap:].transpose(1, 2),
+        weight,
+        conv_state_indices=indices,
+        pad_slot_id=pad,
+        impl="triton",
+    )
+    assert result.data_ptr() != x.data_ptr()
+    torch.testing.assert_close(x, original, atol=0, rtol=0)
+    torch.testing.assert_close(result, expected, atol=0, rtol=0)
+    torch.testing.assert_close(backing, expected_state, atol=0, rtol=0)
+
+
+def test_explicit_triton_decode_empty_batch():
+    from sgl_kernel_npu.operators.mamba import causal_conv1d_update
+
+    x, backing, weight = _decode_inputs(0, 128, 4, torch.float16, 0, 2)
+    before = backing.clone()
+    out = causal_conv1d_update(x, backing.transpose(1, 2), weight, impl="triton")
+    assert out.shape == x.shape and out.dtype == x.dtype
+    torch.testing.assert_close(backing, before, atol=0, rtol=0)
+
+
+@pytest.mark.parametrize("width,tokens,history", [(5, 1, 4), (4, 2, 3), (4, 1, 2)])
+def test_explicit_triton_decode_rejects_unsupported_window(width, tokens, history):
+    from sgl_kernel_npu.operators.mamba import causal_conv1d_update
+
+    x = torch.zeros(1, 128, tokens, dtype=torch.float16)
+    state = x.new_zeros((1, history, 128)).transpose(1, 2)
+    weight = x.new_ones((128, width))
+    with pytest.raises(ValueError, match="Triton decode requires one token"):
+        causal_conv1d_update(x, state, weight, impl="triton")

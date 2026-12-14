@@ -9,7 +9,7 @@
 
 ## 函数签名
 
-`auto` 选择 `triton`。
+`auto` 在普通解码时使用 PyTorch，在投机更新时使用 Triton。
 
 ```python
 from sgl_kernel_npu.operators.mamba import causal_conv1d_update
@@ -55,7 +55,7 @@ def causal_conv1d_update(
 | `pad_slot_id` | int or None | `-1` | 补齐槽哨兵；update 的 Triton 路径跳过匹配请求。 |
 | `metadata` | object or None | `None` | 保留参数，当前不使用。 |
 | `validate_data` | bool | `False` | 启用 update 原有元数据断言。 |
-| `impl` | str | `'auto'` | auto 选择 triton；可显式选择后端。 |
+| `impl` | str | `'auto'` | 可选 auto、triton 或 torch_native。 |
 
 | 返回值 | 类型 | 说明 |
 | --- | --- | --- |
@@ -63,8 +63,9 @@ def causal_conv1d_update(
 
 ## triton 后端
 
-- cache_seqlens 和 num_accepted_tokens 都为 None 时，使用 PyTorch 处理普通 decode；带相关元数据时进入 Triton 更新分支。
-- Triton 分支从选定历史位置读取窗口，逐 token 卷积并原地写入 x；同时更新状态，并可保存每步中间窗口。
+- 显式指定 `impl="triton"` 时，即使 `cache_seqlens` 和 `num_accepted_tokens` 都为 None，也执行 Triton 更新内核。普通解码要求每个请求只有一个 token，卷积宽度为 2 至 4，逻辑历史长度为卷积宽度减一。不同物理槽位之间可存在间隔。
+- 解码返回新张量。映射到 `pad_slot_id` 的行保留输入值，不更新任何槽位。未传映射时，第 i 个请求使用第 i 个槽位。
+- 投机更新仍原地写入 x，并可保存每一步的中间窗口。
 
 ## torch_native 后端
 

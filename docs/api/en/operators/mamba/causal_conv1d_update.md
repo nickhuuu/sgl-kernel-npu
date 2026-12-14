@@ -9,7 +9,7 @@
 
 ## Signature
 
-`auto` selects `triton`.
+`auto` uses PyTorch for ordinary decode and Triton for speculative updates.
 
 ```python
 from sgl_kernel_npu.operators.mamba import causal_conv1d_update
@@ -55,7 +55,7 @@ All tensors must be on the same NPU device.
 | `pad_slot_id` | int or None | `-1` | Padding slot sentinel; update Triton path skips matching requests. |
 | `metadata` | object or None | `None` | Reserved and unused. |
 | `validate_data` | bool | `False` | Enable the existing update metadata assertions. |
-| `impl` | str | `'auto'` | auto selects triton; explicit backend selection. |
+| `impl` | str | `'auto'` | Use auto, triton, or torch_native. |
 
 | Return | Type | Description |
 | --- | --- | --- |
@@ -63,8 +63,9 @@ All tensors must be on the same NPU device.
 
 ## triton backend
 
-- Uses PyTorch for ordinary decode when both cache_seqlens and num_accepted_tokens are None; otherwise dispatches to the Triton update path.
-- The Triton path reads the selected history window, convolves each token, and writes x in place. It also updates the state and can save an intermediate window after each step.
+- Explicit `impl="triton"` runs the update kernel even when both `cache_seqlens` and `num_accepted_tokens` are None. This ordinary decode path requires one token, width 2–4, and a logical history of width minus one. A history view may have gaps between physical slots.
+- Decode returns a new tensor. A row mapped to `pad_slot_id` retains its input and does not update any slot. Without a mapping, request i uses slot i.
+- Speculative updates continue to overwrite x and can save an intermediate window after each step.
 
 ## torch_native backend
 

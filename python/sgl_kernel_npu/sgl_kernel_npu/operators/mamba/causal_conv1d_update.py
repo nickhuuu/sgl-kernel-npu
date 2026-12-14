@@ -8,8 +8,16 @@ _torch_native_fn = None
 
 
 @register_impl("mamba.causal_conv1d_update", "auto")
+def _auto_impl(*args, **kwargs):
+    return _update(*args, **kwargs, native_decode=True)
+
+
 @register_impl("mamba.causal_conv1d_update", "triton")
-def _triton_impl(
+def _triton_impl(*args, **kwargs):
+    return _update(*args, **kwargs, native_decode=False)
+
+
+def _update(
     x,
     conv_state,
     weight,
@@ -22,6 +30,8 @@ def _triton_impl(
     pad_slot_id=-1,
     metadata=None,
     validate_data=False,
+    *,
+    native_decode,
 ):
     global _decode_fn, _triton_fn
     if validate_data:
@@ -65,7 +75,8 @@ def _triton_impl(
         if intermediate_conv_window is not None
         else (0, 0, 0, 0)
     )
-    if cache_seqlens is None and num_accepted_tokens is None:
+    decode = cache_seqlens is None and num_accepted_tokens is None
+    if decode and native_decode:
         if _decode_fn is None:
             from ...implementation.torch_native.mamba.causal_conv1d_update import (
                 causal_conv1d_update_decode,
@@ -74,6 +85,26 @@ def _triton_impl(
             _decode_fn = causal_conv1d_update_decode
         out = _decode_fn(x, conv_state, weight, bias, activation, conv_state_indices)
         return out.squeeze(-1) if unsqueeze else out
+
+    if decode:
+        # The update kernel rolls exactly width - 1 history entries for one
+        # token. A wider physical slot is fine: the kernel uses state strides.
+        if x.size(-1) != 1 or width not in (2, 3, 4) or state_len != width - 1:
+            raise ValueError(
+                "Triton decode requires one token, width 2-4 and width-1 history"
+            )
+        if conv_state_indices is None:
+            if num_cache_lines < batch:
+                raise ValueError("Triton decode requires one state slot per request")
+            pad_slot_id = None
+        elif conv_state_indices.shape != (batch,):
+            raise ValueError("conv_state_indices must have shape [batch]")
+        # The kernel overwrites its input, except for skipped padding rows.
+        # Decode must instead return a fresh output and leave x untouched.
+        x = x.clone()
+        if not batch or not dim:
+            return x.squeeze(-1) if unsqueeze else x
+        intermediate_conv_window = None
 
     if _triton_fn is None:
         from ...implementation.triton.mamba.causal_conv1d_update import (
@@ -168,7 +199,8 @@ def causal_conv1d_update(
         pad_slot_id (int or None): Padding slot sentinel; update Triton path skips matching requests. Default: -1.
         metadata (object or None): Reserved and unused. Default: None.
         validate_data (bool): Enable the existing update metadata assertions. Default: False.
-        impl (str): auto selects triton; explicit backend selection. Default: 'auto'.
+        impl (str): auto uses PyTorch for ordinary decode and Triton otherwise.
+            Explicit triton also runs single-token decode on Triton. Default: 'auto'.
 
     Returns:
         Output with x shape/dtype; updates conv_state and optional intermediate windows, and writes x on the speculative path.
