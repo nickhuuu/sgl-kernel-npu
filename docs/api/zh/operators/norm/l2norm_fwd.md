@@ -46,6 +46,7 @@ $$
 ## triton 后端
 
 - `D <= 512` 使用 `l2norm_fwd_kernel_opt`；`D > 512` 使用 `l2norm_fwd_kernel`。
+- 优化路径按完整行块分配任务，各程序以网格大小为步长遍历行块。每行只写回一次，补齐的特征以零参与平方和归约。
 - 使用 FP32 中间值及按特征宽度选择的 tile、grid 和运行期参数配置；两个内部 kernel 共用一个公共入口。
 
 ## torch_native 后端

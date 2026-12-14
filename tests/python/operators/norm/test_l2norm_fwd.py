@@ -30,6 +30,12 @@ def generate_test_data(shape, zero, dtype):
     [
         pytest.param((1, 1), 1e-6, None, False, id="minimum"),
         pytest.param((17, 127), 1e-6, None, False, id="opt-tail"),
+        # One row past a tile and one past 64 tiles. Both widths require
+        # zero padding before the per-row sum of squares.
+        pytest.param((110, 127), 1e-6, None, False, id="opt-two-tiles-tail"),
+        pytest.param(
+            (1729, 257), 1e-6, torch.float32, False, id="opt-grid-stride-tail"
+        ),
         pytest.param(
             (2, 3, 512), 1e-6, torch.float32, False, id="opt-boundary-fp32-output"
         ),

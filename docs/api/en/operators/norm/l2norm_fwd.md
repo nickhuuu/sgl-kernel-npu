@@ -46,6 +46,7 @@ The public entry point does not add contiguous copies. Both implementations requ
 ## triton backend
 
 - Uses `l2norm_fwd_kernel_opt` for `D <= 512` and `l2norm_fwd_kernel` for `D > 512`.
+- The optimized path assigns whole row tiles to programs in a grid-stride loop. Each row is written once. Padded features contribute zero to the sum of squares.
 - Uses FP32 intermediates with width-dependent tiling and launch configuration. Both internal kernels share one public entry point.
 
 ## torch_native backend
